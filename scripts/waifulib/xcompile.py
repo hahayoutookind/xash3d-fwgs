@@ -19,10 +19,11 @@ from waflib import Logs, TaskGen
 from waflib.Tools import c_config
 from collections import OrderedDict
 import os
+import platform
 import sys
 
 ANDROID_NDK_ENVVARS = ['ANDROID_NDK_HOME', 'ANDROID_NDK']
-ANDROID_NDK_SUPPORTED = [10, 19, 20, 23, 25, 27, 28, 29, 30]
+ANDROID_NDK_SUPPORTED = [10, 19, 20, 23, 25, 27, 28, 29, 30, 31]
 ANDROID_NDK_HARDFP_MAX = 11 # latest version that supports hardfp
 ANDROID_NDK_GCC_MAX = 17 # latest NDK that ships with GCC
 ANDROID_NDK_UNIFIED_SYSROOT_MIN = 15
@@ -38,6 +39,7 @@ ANDROID_NDK_API_MIN = {
 	28: 21,
 	29: 21,
 	30: 21,
+	31: 23,
 } # minimal API level ndk revision supports
 
 ANDROID_STPCPY_API_MIN = 21 # stpcpy() introduced in SDK 21
@@ -138,7 +140,7 @@ class Android:
 			self.api = ANDROID_NDK_API_MIN[self.ndk_rev]
 			Logs.warn('API level automatically was set to %d due to NDK support' % self.api)
 
-		if self.is_arm64() or self.is_amd64() and self.api < ANDROID_64BIT_API_MIN:
+		if (self.is_arm64() or self.is_amd64()) and self.api < ANDROID_64BIT_API_MIN:
 			self.api = ANDROID_64BIT_API_MIN
 			Logs.warn('API level for 64-bit target automatically was set to %d' % self.api)
 
@@ -203,11 +205,16 @@ class Android:
 		return self.arch
 
 	def gen_host_toolchain(self):
-		# With host toolchain we don't care about OS
-		# so just download NDK for Linux x86_64
+		# NDK r31 adds arm64 binares, so check the host's architecture
 		if 'HOST_TOOLCHAIN' in self.ctx.environ:
 			return self.ctx.environ['HOST_TOOLCHAIN']
+		is_linux_arm64 = (
+			sys.platform.startswith('linux')
+			and platform.machine().lower() in ('aarch64', 'arm64')
+		)
 		if self.is_host():
+			if self.ndk_rev >= 31 and is_linux_arm64:
+				return 'linux-arm64'
 			return 'linux-x86_64'
 
 		if sys.platform.startswith('win32') or sys.platform.startswith('cygwin'):
@@ -220,7 +227,10 @@ class Android:
 			self.ctx.fatal('Unsupported by NDK host platform')
 
 		if sys.maxsize > 2**32:
-			arch = 'x86_64'
+			if self.ndk_rev >= 31 and osname == 'linux' and is_linux_arm64:
+				arch = 'arm64'
+			else:
+				arch = 'x86_64'
 		else: arch = 'x86'
 
 		return '%s-%s' % (osname, arch)
